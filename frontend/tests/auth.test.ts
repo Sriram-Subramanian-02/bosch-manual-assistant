@@ -1,9 +1,8 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { randomUUID } from 'node:crypto';
 import { betterAuth } from 'better-auth';
 import { memoryAdapter } from 'better-auth/adapters/memory';
-import { makeSignature } from 'better-auth/crypto';
+import { makeSignature, verifyPassword } from 'better-auth/crypto';
 import { authOptions } from '../lib/auth-config';
 
 const secret = 'test-secret-for-authentication-that-is-at-least-32-characters';
@@ -20,10 +19,10 @@ test('auth refuses short secrets, non-origin URLs and insecure production URLs',
 
 test('valid, tampered, expired and revoked sessions are checked against storage', async () => {
   const db: Record<string, any[]> = { manual_auth_users: [], manual_auth_sessions: [],
-    manual_auth_accounts: [], manual_auth_verifications: [], manual_auth_rate_limits: [] };
+    manual_auth_credentials: [], manual_auth_verifications: [], manual_auth_rate_limits: [] };
   const auth = betterAuth({ ...authOptions(env), database: memoryAdapter(db) });
   const context = await auth.$context;
-  const user = await context.internalAdapter.createUser({ name: 'Driver', email: 'driver@example.invalid', emailVerified: true }, { method: 'oauth', oauth: { providerId: 'google' } });
+  const user = await context.internalAdapter.createUser({ name: 'Driver', email: 'driver@example.invalid', emailVerified: true }, { method: 'email-password' });
   assert.match(user.id, /^[0-9a-f-]{36}$/);
   const session = await context.internalAdapter.createSession(user.id);
   const cookie = `manual-auth.session_token=${encodeURIComponent(`${session.token}.${await makeSignature(session.token, secret)}`)}`;
@@ -38,24 +37,70 @@ test('valid, tampered, expired and revoked sessions are checked against storage'
   assert.equal(await auth.api.getSession({ headers: new Headers({ cookie: expiredCookie }) }), null);
 });
 
-test('Google start creates OAuth state; untrusted origins and invalid callbacks are rejected', async () => {
+function testAuth() {
   const db: Record<string, any[]> = { manual_auth_users: [], manual_auth_sessions: [],
-    manual_auth_accounts: [], manual_auth_verifications: [], manual_auth_rate_limits: [] };
-  const auth = betterAuth({ ...authOptions({ ...env, GOOGLE_CLIENT_ID: 'test-client', GOOGLE_CLIENT_SECRET: 'test-secret' }),
-    database: memoryAdapter(db) });
-  const start = (origin: string) => new Request('http://localhost:3000/api/auth/sign-in/social', {
+    manual_auth_credentials: [], manual_auth_verifications: [], manual_auth_rate_limits: [] };
+  const auth = betterAuth({ ...authOptions(env), database: memoryAdapter(db) });
+  const post = (path: string, body: object, origin = 'http://localhost:3000') => auth.handler(new Request(`http://localhost:3000/api/auth/${path}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', origin, cookie: 'browser=present' },
-    body: JSON.stringify({ provider: 'google', callbackURL: '/', disableRedirect: true }),
-  });
-  assert.equal((await auth.handler(start('https://untrusted.example'))).status, 403);
-  const response = await auth.handler(start('http://localhost:3000'));
+    body: JSON.stringify(body),
+  }));
+  return { db, post };
+}
+
+const credentials = { name: 'Driver', email: 'driver@example.com', password: 'A long test passphrase 123!' };
+
+test('registration hashes passwords, creates a session and rejects duplicate accounts without replacing credentials', async () => {
+  const { db, post } = testAuth();
+  const response = await post('sign-up/email', credentials);
   assert.equal(response.status, 200);
   const data = await response.json();
-  const google = new URL(data.url);
-  assert.equal(google.hostname, 'accounts.google.com');
-  assert.equal(google.searchParams.get('redirect_uri'), 'http://localhost:3000/api/auth/callback/google');
-  assert.ok(google.searchParams.get('state'));
-  const callback = await auth.handler(new Request(`http://localhost:3000/api/auth/callback/google?code=fake&state=${randomUUID()}`));
-  assert.equal(callback.status, 302);
-  assert.equal(db.manual_auth_sessions.length, 0);
+  assert.ok(response.headers.get('set-cookie')?.includes('manual-auth.session_token='));
+  assert.equal(data.user.emailVerified, false);
+  assert.equal(db.manual_auth_credentials.length, 1);
+  const stored = db.manual_auth_credentials[0];
+  assert.equal(stored.providerId, 'credential');
+  assert.notEqual(stored.password, credentials.password);
+  assert.equal(await verifyPassword({ password: credentials.password, hash: stored.password }), true);
+  assert.equal(JSON.stringify(data).includes(stored.password), false);
+  const second = await post('sign-up/email', { ...credentials, email: 'other@example.com' });
+  assert.equal(second.status, 200);
+  assert.notEqual(db.manual_auth_credentials[1].password, stored.password); // Independent salts.
+  const duplicate = await post('sign-up/email', { ...credentials, email: 'DRIVER@example.com', password: 'A different password 123!' });
+  assert.equal(duplicate.status, 422);
+  assert.equal(db.manual_auth_users.length, 2);
+  assert.equal(db.manual_auth_credentials[0].password, stored.password);
+});
+
+test('password login accepts valid credentials and rejects incorrect or unknown credentials identically', async () => {
+  const { db, post } = testAuth();
+  await post('sign-up/email', credentials);
+  const valid = await post('sign-in/email', { email: 'DRIVER@example.com', password: credentials.password });
+  assert.equal(valid.status, 200);
+  assert.equal((await valid.json()).user.id, db.manual_auth_users[0].id);
+  const before = db.manual_auth_sessions.length;
+  const bad = await post('sign-in/email', { ...credentials, password: 'Not the right password' });
+  const missing = await post('sign-in/email', { ...credentials, email: 'unknown@example.com' });
+  assert.equal(bad.status, 401);
+  assert.equal(missing.status, 401);
+  assert.deepEqual(await bad.json(), await missing.json());
+  assert.equal(db.manual_auth_sessions.length, before);
+});
+
+test('registration validates email and password bounds, blocks foreign origins and disables Google', async () => {
+  const { db, post } = testAuth();
+  for (const values of [{ password: 'short' }, { password: 'x'.repeat(129) }, { email: 'invalid-email' }]) {
+    const response = await post('sign-up/email', { ...credentials, ...values });
+    assert.ok(response.status >= 400 && response.status < 500);
+  }
+  assert.equal((await post('sign-up/email', credentials, 'https://untrusted.example')).status, 403);
+  assert.equal((await post('sign-in/email', credentials, 'https://untrusted.example')).status, 403);
+  assert.equal((await post('sign-in/social', { provider: 'google', callbackURL: '/' })).status, 404);
+  assert.equal(db.manual_auth_users.length, 0);
+});
+
+test('repeated password attempts are rate limited', async () => {
+  const { post } = testAuth();
+  for (let i = 0; i < 10; i++) await post('sign-in/email', credentials);
+  assert.equal((await post('sign-in/email', credentials)).status, 429);
 });

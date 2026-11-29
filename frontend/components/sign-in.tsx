@@ -1,21 +1,39 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { BookOpen, ArrowRight, LoaderCircle, MessageSquare, ShieldCheck } from 'lucide-react';
 import { authClient } from '@/lib/auth-client';
 
-export default function SignIn({ configured, failed }: { configured: boolean; failed: boolean }) {
+export default function SignIn() {
+  const [registering, setRegistering] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(failed ? 'Sign-in was not completed. Please try again.' : '');
+  const [error, setError] = useState('');
 
-  async function signIn() {
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const form = new FormData(event.currentTarget);
+    const email = String(form.get('email') || '').trim().toLowerCase();
+    const password = String(form.get('password') || '');
+    const name = String(form.get('name') || '').trim();
+    if (registering && !name) { setError('Enter your name.'); return; }
+    if (registering && password !== form.get('confirm-password')) {
+      setError('Your passwords do not match.'); return;
+    }
     setBusy(true); setError('');
     try {
-      const result = await authClient.signIn.social({ provider: 'google', callbackURL: '/', errorCallbackURL: '/sign-in?error=oauth' });
-      if (result.error) throw new Error('Could not start Google sign-in. Please try again.');
-    } catch {
-      setError('Could not start Google sign-in. Please try again.'); setBusy(false);
-    }
+      const result = registering
+        ? await authClient.signUp.email({ name, email, password })
+        : await authClient.signIn.email({ email, password });
+      if (result.error) {
+        setError(result.error.status === 429 ? 'Too many attempts. Please wait a minute and try again.'
+          : result.error.status >= 500 ? 'Sign-in is temporarily unavailable. Please try again.'
+          : registering ? 'Could not create your account. Check your details or try signing in.'
+          : 'Email or password is incorrect.');
+        setBusy(false); return;
+      }
+      window.location.replace('/');
+    } catch { setError('Could not connect. Please try again.'); setBusy(false); }
   }
 
   return <main className="auth-page">
@@ -33,15 +51,26 @@ export default function SignIn({ configured, failed }: { configured: boolean; fa
       </section>
       <section className="auth-card" aria-labelledby="sign-in-title">
         <span className="auth-book"><BookOpen size={28} /></span>
-        <h2 id="sign-in-title">Welcome to your garage.</h2>
-        <p>Sign in to start a conversation or return to your saved answers.</p>
-        <button className="google-sign-in" onClick={signIn} disabled={!configured || busy}>
-          {busy ? <LoaderCircle className="spin" size={20} /> : <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path fill="#4285F4" d="M21.6 12.23c0-.71-.06-1.39-.18-2.05H12v3.88h5.38a4.6 4.6 0 0 1-2 3.02v2.51h3.24c1.89-1.74 2.98-4.3 2.98-7.36Z"/><path fill="#34A853" d="M12 22c2.7 0 4.96-.9 6.62-2.41l-3.24-2.51c-.9.6-2.04.96-3.38.96-2.6 0-4.8-1.76-5.59-4.12H3.07v2.59A10 10 0 0 0 12 22Z"/><path fill="#FBBC05" d="M6.41 13.92A6 6 0 0 1 6.1 12c0-.67.11-1.32.31-1.92V7.49H3.07A10 10 0 0 0 2 12c0 1.61.39 3.14 1.07 4.51l3.34-2.59Z"/><path fill="#EA4335" d="M12 5.96c1.47 0 2.79.5 3.83 1.5l2.87-2.88A9.6 9.6 0 0 0 12 2a10 10 0 0 0-8.93 5.49l3.34 2.59C7.2 7.72 9.4 5.96 12 5.96Z"/></svg>}
-          <span>{busy ? 'Connecting to Google…' : 'Continue with Google'}</span><ArrowRight size={17} />
-        </button>
-        {!configured && <p className="auth-notice" role="status">Sign-in is being set up. Please check back shortly.</p>}
-        {error && <p className="auth-error" role="alert">{error}</p>}
-        <p className="auth-privacy">Your conversations are private to your account. We never receive your Google password.</p>
+        <h2 id="sign-in-title">{registering ? 'Make yourself at home.' : 'Welcome to your garage.'}</h2>
+        <p>{registering ? 'Create an account to keep your car questions and answers together.' : 'Sign in to start a conversation or return to your saved answers.'}</p>
+        <form className="auth-form" onSubmit={submit} key={registering ? 'register' : 'login'}>
+          <fieldset disabled={busy}>
+            {registering && <label htmlFor="auth-name">Name<input id="auth-name" name="name" autoComplete="name" maxLength={100} required /></label>}
+            <label htmlFor="auth-email">Email address<input id="auth-email" name="email" type="email" autoComplete="email" maxLength={254} required /></label>
+            <label htmlFor="auth-password">Password<input id="auth-password" name="password" type="password" autoComplete={registering ? 'new-password' : 'current-password'} minLength={registering ? 12 : undefined} maxLength={128} aria-describedby={registering ? 'password-hint' : undefined} required /></label>
+            {registering && <>
+              <p id="password-hint" className="password-hint">Use 12–128 characters. A memorable passphrase works well.</p>
+              <label htmlFor="auth-confirm">Confirm password<input id="auth-confirm" name="confirm-password" type="password" autoComplete="new-password" maxLength={128} required /></label>
+            </>}
+            {error && <p className="auth-error" role="alert">{error}</p>}
+            <button className="auth-submit" type="submit">
+              {busy && <LoaderCircle className="spin" size={18} />}
+              <span>{busy ? 'Please wait…' : registering ? 'Create account' : 'Sign in'}</span><ArrowRight size={17} />
+            </button>
+          </fieldset>
+        </form>
+        <p className="auth-switch">{registering ? 'Already have an account?' : 'New here?'} <button type="button" disabled={busy} onClick={() => { setRegistering(!registering); setError(''); }}>{registering ? 'Sign in instead' : 'Create an account'}</button></p>
+        <p className="auth-privacy">Your conversations are private to your account.</p>
       </section>
     </div>
     <p className="auth-footer">Your car, understood.</p>

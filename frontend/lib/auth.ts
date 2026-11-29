@@ -18,14 +18,10 @@ function createAuth() {
 const globals = globalThis as typeof globalThis & { manualAuth?: ReturnType<typeof createAuth> };
 export function getAuth() { return globals.manualAuth ??= createAuth(); }
 
-export function googleConfigured() {
-  return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
-}
-
 export async function authenticatedSession(headers: Headers) {
   if (!getSessionCookie(headers, { cookiePrefix: 'manual-auth' })) return null;
   const session = await getAuth().api.getSession({ headers });
   // The browser cannot supply an owner ID. Only a validated account can own chats.
-  if (!session?.user.emailVerified || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(session.user.id)) return null;
+  if (!session?.user || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(session.user.id)) return null;
   return session;
 }

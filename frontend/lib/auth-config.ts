@@ -11,28 +11,32 @@ export function authOptions(env: NodeJS.ProcessEnv): BetterAuthOptions {
   if (env.NODE_ENV === 'production' && base.protocol !== 'https:' && !loopback) {
     throw new Error('Production authentication requires an HTTPS BETTER_AUTH_URL');
   }
-  const googleReady = Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
   return {
     appName: 'Manual', baseURL: base.origin, secret,
     trustedOrigins: [base.origin],
-    socialProviders: googleReady ? { google: {
-      clientId: env.GOOGLE_CLIENT_ID!, clientSecret: env.GOOGLE_CLIENT_SECRET!,
-      prompt: 'select_account', scope: ['openid', 'email', 'profile'],
-    } } : {},
+    emailAndPassword: {
+      enabled: true, minPasswordLength: 12, maxPasswordLength: 128,
+      autoSignIn: true,
+      // No email delivery service is configured. Do not mark addresses verified.
+      requireEmailVerification: false,
+    },
     user: { modelName: 'manual_auth_users' },
     session: {
       modelName: 'manual_auth_sessions', expiresIn: 60 * 60 * 24 * 7,
       updateAge: 60 * 60 * 24, cookieCache: { enabled: false },
     },
     account: {
-      modelName: 'manual_auth_accounts', encryptOAuthTokens: true,
+      modelName: 'manual_auth_credentials',
       accountLinking: { enabled: false },
     },
     verification: { modelName: 'manual_auth_verifications' },
     rateLimit: {
       enabled: true, storage: 'database', modelName: 'manual_auth_rate_limits',
       window: 60, max: 60,
-      customRules: { '/sign-in/social': { window: 60, max: 10 } },
+      customRules: {
+        '/sign-in/email': { window: 60, max: 10 },
+        '/sign-up/email': { window: 60, max: 5 },
+      },
     },
     advanced: {
       disableOriginCheck: false, disableCSRFCheck: false,

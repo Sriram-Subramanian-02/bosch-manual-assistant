@@ -25,7 +25,7 @@ Answers reflect these documents. Specifications may differ for other model years
 - Upload an image to find similar illustrations in the manuals.
 - View related illustrations and original PDF pages.
 - Continue or delete saved conversations.
-- Sign in with Google and access your conversations across browsers and devices.
+- Register with an email and password and access your conversations across browsers and devices.
 - Use the responsive interface on desktop and mobile.
 - Click the Manual logo to return to a fresh All vehicles conversation in the same tab.
 
@@ -34,7 +34,6 @@ Answers reflect these documents. Specifications may differ for other model years
 ```mermaid
 flowchart TD
     Browser[Browser] --> Next[Next.js frontend and API proxy]
-    Next --> Google[Google OAuth via Better Auth]
     Next --> AuthDB[MongoDB accounts and sessions]
     Next --> API[FastAPI backend]
     API --> Cohere[Cohere query generation, embeddings and answers]
@@ -48,7 +47,7 @@ The browser calls the Next.js API proxy. The proxy forwards authenticated reques
 | Component | Technology | Responsibility |
 | --- | --- | --- |
 | Interface | Next.js, React, TypeScript | Chat, vehicle selection and source viewer |
-| Authentication | Better Auth, Google OAuth, MongoDB | Account sign-in and revocable sessions |
+| Authentication | Better Auth, email/password, MongoDB | Account sign-in and revocable sessions |
 | API proxy | Next.js server routes | Validate account sessions and forward backend requests |
 | Backend | FastAPI | Retrieval and application services |
 | Language model | Cohere | Query rewriting and grounded answer generation |
@@ -227,23 +226,23 @@ The final answer receives the last six messages. Retrieval resolves the current 
 
 The original Streamlit application has a FAISS semantic answer cache that can reuse answers for similar questions. That cache belongs to the Streamlit pipeline. The shared ingestion toolkit also uses `.data/embeddings.sqlite` to reuse document/image embeddings during rebuilds. Conversation history, semantic answer caching and ingestion caching serve different purposes.
 
-## Google sign-in and account isolation
+## Email/password sign-in and account isolation
 
-Better Auth runs in Next.js and uses Google OAuth for sign-in. Google verifies the user's identity; the app never receives their Google password. Only basic identity scopes (`openid`, `email`, `profile`) are requested. The app stores accounts and sessions in the `bosch` database:
+Better Auth runs in Next.js and handles email/password registration and sign-in. Registration signs the user in immediately. Passwords must contain 12–128 characters, enforced on the server as well as in the form. Better Auth hashes passwords with scrypt and a unique random salt; plaintext passwords are never stored in MongoDB or returned in API responses. The app stores authentication data in separate collections in the `bosch` database:
 
 - `manual_auth_users`: profile and stable UUID used for conversation ownership.
-- `manual_auth_accounts`: linked Google identity; OAuth tokens are encrypted with the authentication secret.
+- `manual_auth_credentials`: password hashes with `providerId: credential`, linked to the user by `userId`. Email addresses live in `manual_auth_users`; the user record does not contain a password.
 - `manual_auth_sessions`: revocable sessions, expiring after seven days and refreshed after one day of activity.
-- `manual_auth_verifications`: temporary OAuth verification state.
+- `manual_auth_verifications`: reserved for authentication verification tokens when email delivery is configured.
 - `manual_auth_rate_limits`: shared authentication request counters.
 
-The browser receives an HttpOnly session cookie, marked Secure on HTTPS. Next.js checks the session against MongoDB for both the chat page and every proxied API request; a cookie alone is insufficient. Signed-out requests receive a sign-in redirect or API `401`. Sign-out revokes the stored session. Successful authentication requires a verified email and an application-generated UUID.
+The browser receives an HttpOnly session cookie, marked Secure on HTTPS. Next.js checks the session against MongoDB for both the chat page and every proxied API request; a cookie alone is insufficient. Signed-out requests receive a sign-in redirect or API `401`. Sign-out revokes the stored session. Successful authentication requires a valid stored session and an application-generated UUID. Email ownership is not verified: new users retain `emailVerified: false`. An email delivery service is needed before enabling verification and self-service forgotten-password recovery; neither is offered by the current UI.
 
-The proxy passes the authenticated account UUID as `X-Session-ID`, alongside the server-only `API_PROXY_KEY`. It ignores browser-supplied owner headers. FastAPI uses the UUID to enforce conversation ownership. Signing back in to the same Google account restores access to that account's saved conversations, including on another device.
+The proxy passes the authenticated account UUID as `X-Session-ID`, alongside the server-only `API_PROXY_KEY`. It ignores browser-supplied owner headers. FastAPI uses the UUID to enforce conversation ownership. Signing back in to the same account restores access to that account's saved conversations, including on another device.
 
-Old anonymous-browser conversations and legacy Streamlit conversations are not automatically assigned to Google accounts. Stored conversations remain until deleted, and the newest 100 turns are displayed. Rotating `SESSION_SECRET` invalidates session cookies and affects encrypted OAuth tokens; treat it as persistent application configuration.
+Old anonymous-browser conversations and legacy Streamlit conversations are not automatically assigned to email/password accounts. Google sign-in is disabled. Existing Google-only records are retained, and registering the same email cannot overwrite an existing account or set its password. Such accounts need a controlled migration or verified password-reset flow before password login can be used. Stored conversations remain until deleted, and the newest 100 turns are displayed. Rotating `SESSION_SECRET` invalidates session cookies; treat it as persistent application configuration.
 
-Other controls include OAuth state and origin validation, origin checks for chat mutations, authentication endpoint rate limits, a per-account limit of 10 conversation creations/messages per minute and a per-conversation generation lock. No passwords or anonymous sign-in bypass are enabled.
+Other controls include origin validation for authentication and chat mutations, 10 login attempts and 5 registrations per minute per IP, a per-account limit of 10 conversation creations/messages per minute and a per-conversation generation lock. There is no anonymous sign-in bypass. On Vercel the limiter uses the platform-supplied IP header; local development uses a shared counter.
 
 Uploads accept PNG, JPEG and WebP, limited to 2 MB and 20 megapixels. Account authentication and per-account limits do not impose a global provider-spending cap.
 
@@ -253,9 +252,9 @@ Uploads accept PNG, JPEG and WebP, limited to 2 MB and 20 megapixels. Account au
 | --- | --- |
 | [frontend/components/companion.tsx](frontend/components/companion.tsx) | Chat, vehicle selection, images and source panel |
 | [frontend/app/api](frontend/app/api) | Browser-to-backend API proxy |
-| [frontend/lib/auth-config.ts](frontend/lib/auth-config.ts) | Google OAuth, session and authentication policy |
+| [frontend/lib/auth-config.ts](frontend/lib/auth-config.ts) | Password, session and authentication policy |
 | [frontend/lib/auth.ts](frontend/lib/auth.ts) | MongoDB adapter and server-side session validation |
-| [frontend/components/sign-in.tsx](frontend/components/sign-in.tsx) | Google sign-in screen |
+| [frontend/components/sign-in.tsx](frontend/components/sign-in.tsx) | Email/password registration and sign-in screen |
 | [backend/app/main.py](backend/app/main.py) | FastAPI endpoints and request controls |
 | [backend/app/rag.py](backend/app/rag.py) | Query expansion, retrieval and generation |
 | [backend/app/retrieval.py](backend/app/retrieval.py) | Reciprocal Rank Fusion |
@@ -295,11 +294,9 @@ Do not overwrite existing environment files containing working credentials.
 | --- | --- |
 | `FASTAPI_URL` | `http://127.0.0.1:8001` |
 | `API_PROXY_KEY` | Same secret as the backend |
-| `SESSION_SECRET` | Persistent secret of at least 32 characters for session signatures and OAuth token encryption |
+| `SESSION_SECRET` | Persistent secret of at least 32 characters for session signatures |
 | `BETTER_AUTH_URL` | `http://localhost:3000`; deployed frontend origin in production |
 | `MONGO_DB_URL` | Atlas connection string; authentication uses separate collections in `bosch` |
-| `GOOGLE_CLIENT_ID` | Google OAuth Web application client ID |
-| `GOOGLE_CLIENT_SECRET` | Matching OAuth client secret |
 
 Use random secrets of at least 32 characters. Generate each separately:
 
@@ -309,17 +306,15 @@ python3 -c 'import secrets; print(secrets.token_urlsafe(48))'
 
 Keep secrets in ignored environment files or hosting configuration. Never prefix them with `NEXT_PUBLIC_`.
 
-### Google OAuth setup
+### Authentication setup
 
-1. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview) in your own Google Cloud project. Configure Branding with an app name and support/contact email, then choose an External audience for personal Google accounts.
-2. Under **Clients**, create an OAuth client with application type **Web application**. A service-account JSON key is a different credential and cannot replace this client.
-3. Add `http://localhost:3000/api/auth/callback/google` under **Authorized redirect URIs**. For deployment, also add `https://YOUR-FRONTEND-DOMAIN/api/auth/callback/google` using the exact frontend domain, not the FastAPI domain.
-4. While the OAuth app is in Testing, add the Google accounts you intend to test under **Audience → Test users**. Configure publishing as appropriate before inviting other users.
-5. Copy the Client ID and Client secret into the frontend's ignored environment file. Set `BETTER_AUTH_URL` to the matching frontend origin and restart Next.js after changing authentication configuration.
+Set the frontend's `MONGO_DB_URL`, `SESSION_SECRET` and `BETTER_AUTH_URL`. MongoDB must allow connections from the frontend host as well as the backend host. Better Auth creates its MongoDB collections and indexes; no SQL migration is required. Use MongoDB Atlas or a replica set for registration transactions.
 
-The sign-in button remains disabled until both Google client credentials are configured. MongoDB must allow connections from the frontend host as well as the backend host. Better Auth creates its MongoDB collections and indexes; no SQL migration is required. Use MongoDB Atlas or a replica set for authentication transactions.
+Open the application, choose **Create an account**, and enter your name, email address and password. The application normalizes email case and rejects duplicate registrations without replacing the stored password. Returning users sign in with the same email/password. No Google OAuth credentials or external identity provider are required. Restart Next.js after changing authentication configuration.
 
-Reference: [Google OAuth client setup](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid), [Better Auth Google integration](https://better-auth.com/docs/authentication/google).
+This setup does not send emails. Add an email provider before enabling email verification or forgotten-password recovery; do not implement password recovery based only on knowing an email address.
+
+Reference: [Better Auth email/password authentication](https://better-auth.com/docs/authentication/email-password).
 
 ### 2. Start FastAPI
 
@@ -369,15 +364,15 @@ Import the repository into Vercel with:
 - Framework: Next.js.
 - Root directory: `frontend`.
 - Node.js: 24.x.
-- Server-side variables: `FASTAPI_URL`, `API_PROXY_KEY`, `SESSION_SECRET`, `BETTER_AUTH_URL`, `MONGO_DB_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`.
+- Server-side variables: `FASTAPI_URL`, `API_PROXY_KEY`, `SESSION_SECRET`, `BETTER_AUTH_URL`, `MONGO_DB_URL`.
 
 Set `FASTAPI_URL` to the deployed backend HTTPS URL. The shared `API_PROXY_KEY` must match the backend value. Redeploy after environment changes.
 
-Set `BETTER_AUTH_URL` to the deployed **frontend** HTTPS origin, and register its `/api/auth/callback/google` URL in the Google OAuth client. Keep authentication credentials on the frontend server; FastAPI does not need the Google client secret. Allow MongoDB access from both deployment environments. Use a stable domain for Google sign-in rather than an unregistered changing preview URL.
+Set `BETTER_AUTH_URL` to the deployed **frontend** HTTPS origin. Allow MongoDB access from both deployment environments. No OAuth redirect registration is needed. Google client environment variables can be removed; they are no longer read by the application.
 
 The proxy has a 240-second backend timeout and declares a 300-second function duration. Check that the selected hosting runtime supports these settings. Cold starts and provider latency contribute to response time.
 
-After deployment, verify Google sign-in, a question, a citation, an illustration, persisted conversation history and sign-out. Add global usage controls if needed before wider use.
+After deployment, verify account creation, password sign-in, a question, a citation, an illustration, persisted conversation history and sign-out. Add global usage controls if needed before wider use.
 
 References: [Vercel build settings](https://vercel.com/docs/builds/configure-a-build), [environment variables](https://vercel.com/docs/environment-variables).
 
@@ -406,9 +401,9 @@ With Google Chrome already installed:
 PLAYWRIGHT_CHANNEL=chrome npm run test:e2e
 ```
 
-Unit tests use mocked providers and database adapters. They cover RRF, query-generation and standalone-question fallback, embedding validation, vehicle filtering, image selection validation, conversation ownership, request limits, session expiry/revocation, OAuth state and origin validation. The child-lock → VIN regression checks that the search stays on the latest topic and earlier lock/key-fob images are excluded even when they appear first in retrieved evidence.
+Unit tests use mocked providers and database adapters. They cover RRF, query-generation and standalone-question fallback, embedding validation, vehicle filtering, image selection validation, conversation ownership, request limits, session expiry/revocation, salted password hashing, valid/invalid login, duplicate registration, password bounds, authentication rate limits and origin validation. The child-lock → VIN regression checks that the search stays on the latest topic and earlier lock/key-fob images are excluded even when they appear first in retrieved evidence.
 
-Browser tests require configured local frontend secrets/MongoDB and a running FastAPI backend. They create isolated test users and signed sessions in the real authentication collections and remove their accounts, sessions and conversations afterward. Chat UI tests mock answer responses; the account-isolation test creates a real empty conversation, checks cross-account denial and signs out. No application test bypass exists. These tests do not spend model-provider credits or benchmark retrieval accuracy. The real Google consent/redirect flow must also be checked manually with a configured OAuth client.
+Browser tests require configured local frontend secrets/MongoDB and a running FastAPI backend. They create isolated test users and signed sessions in the real authentication collections and remove their test users, credentials, sessions and conversations afterward. Chat UI tests mock answer responses; the account-isolation test creates a real empty conversation, checks cross-account denial and signs out. No application test bypass exists. These tests do not spend model-provider credits or benchmark retrieval accuracy. The registration browser test uses the real signup/login endpoints and MongoDB, confirms hashed credential storage, checks password confirmation and incorrect-password errors, and verifies that the same conversation remains accessible after signing out and back in.
 
 ## Troubleshooting
 
@@ -419,10 +414,10 @@ Browser tests require configured local frontend secrets/MongoDB and a running Fa
 | Qdrant filter error | Bootstrap and collection configuration |
 | MongoDB connection failure | Connection string, database permissions and network access |
 | Missing illustration | Matching Qdrant image ID and MongoDB `file_name` |
-| Google button disabled | Configure frontend `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then restart/redeploy |
-| Google redirect mismatch | Exact frontend callback URI in the OAuth client and matching `BETTER_AUTH_URL` |
-| Sign-in unavailable | Frontend MongoDB access, OAuth client credentials and persistent `SESSION_SECRET` |
-| Old conversations disappear | Sign in with the same Google account; old anonymous histories are not migrated |
+| Cannot create account | Use a valid email, matching 12–128 character passwords and a name; existing accounts cannot be registered again |
+| Too many sign-in attempts | Wait a minute; local development shares one rate-limit counter |
+| Sign-in unavailable | Frontend MongoDB access, matching `BETTER_AUTH_URL` and persistent `SESSION_SECRET` |
+| Old conversations disappear | Sign in with the same account; old anonymous histories are not migrated |
 | Incomplete specification | Original PDF variant and table headings |
 | Slow answer | Query generation, provider latency and all-vehicle workload |
 
