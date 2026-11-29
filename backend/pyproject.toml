@@ -1,0 +1,23 @@
+[project]
+name = "manual-companion-api"
+version = "1.0.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.165.0",
+    "httpx>=0.28.1",
+    "pillow>=13.0.0",
+    "pymongo>=4.20.1",
+    "pymupdf>=2.1",
+    "python-dotenv>=1.2.4",
+    "qdrant-client>=1.20.0",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[dependency-groups]
+dev = [
+    "mongomock>=4.3.0",
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

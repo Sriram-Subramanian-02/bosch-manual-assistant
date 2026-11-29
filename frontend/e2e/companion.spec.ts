@@ -1,0 +1,51 @@
+import { test, expect } from '@playwright/test';
+
+const manuals = [
+  { id: 'exter', name: 'Hyundai Exter', category: 'Compact SUV', brand: 'Hyundai' },
+  { id: 'punch', name: 'Tata Punch', category: 'Micro SUV', brand: 'Tata' },
+];
+const thread = { id: '12345678-1234-1234-1234-123456789abc', manual_id: 'exter', title: 'New conversation', updated_at: '2026-01-01T00:00:00Z' };
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/**', async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/manuals') return route.fulfill({ json: manuals });
+    if (url.pathname === '/api/conversations') return route.fulfill({ json: route.request().method() === 'POST' ? thread : [] });
+    if (url.pathname.endsWith('/messages')) {
+      const content = route.request().postDataJSON().message;
+      return route.fulfill({ json: [
+        { id: 'user-1', role: 'user', content, sources: [], images: [] },
+        { id: 'assistant-1', role: 'assistant', content: 'Read the tyre label [1].', sources: [{ id: 1, page: 26, manual_id: 'exter', car: 'Hyundai Exter', excerpt: '' }], images: [] },
+      ] });
+    }
+    if (url.pathname.includes('/pages/')) return route.fulfill({ status: 404 });
+    return route.abort();
+  });
+});
+
+test('sends a question and opens its original manual reference', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: /Find the right tyre pressure/ }).click();
+  await expect(page.getByText('Read the tyre label [1].')).toBeVisible();
+  await page.getByRole('button', { name: '1 Page 27', exact: true }).click();
+  await expect(page.getByRole('complementary', { name: 'Reference page' })).toBeVisible();
+  await expect(page.getByText('This page is unavailable. Try the previous page.')).toBeVisible();
+});
+
+test('preserves the question after a failed answer', async ({ page }) => {
+  await page.route('**/api/conversations/*/messages', route => route.fulfill({ status: 503, json: { detail: 'Please try again.' } }));
+  await page.goto('/');
+  await page.getByRole('textbox', { name: 'Your question' }).fill('Where is the tyre label?');
+  await page.getByRole('button', { name: 'Send question', exact: true }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Please try again.' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Your question' })).toHaveValue('Where is the tyre label?');
+});
+
+test('mobile navigation changes vehicle without horizontal overflow', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Tata Punch Micro SUV' }).click();
+  await expect(page.getByRole('heading', { name: 'Tata Punch', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: bosch-manual-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: COHERE_API_KEY
+        sync: false
+      - key: QDRANT_URL
+        sync: false
+      - key: QDRANT_API_KEY
+        sync: false
+      - key: MONGO_DB_URL
+        sync: false
+      - key: API_PROXY_KEY
+        sync: false
