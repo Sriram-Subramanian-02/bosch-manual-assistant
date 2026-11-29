@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 const manuals = [
   { id: 'exter', name: 'Hyundai Exter', category: 'Compact SUV', brand: 'Hyundai' },
@@ -9,6 +9,7 @@ const thread = { id: '12345678-1234-1234-1234-123456789abc', manual_id: 'exter',
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url());
+    if (url.pathname.startsWith('/api/auth/')) return route.continue();
     if (url.pathname === '/api/manuals') return route.fulfill({ json: manuals });
     if (url.pathname === '/api/conversations') return route.fulfill({ json: route.request().method() === 'POST' ? { ...thread, manual_id: route.request().postDataJSON().manual_id } : [] });
     if (url.pathname.endsWith('/messages')) {
@@ -77,6 +78,7 @@ test('all vehicles is the default and same-page citations open distinct handbook
     await page.getByRole('button', { name: `${id} ${car} · Page 27`, exact: true }).click();
     await request;
     await expect(page.getByRole('complementary', { name: 'Reference page' }).getByText(car as string, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Close reference', exact: true }).click();
   }
   await page.getByRole('button', { name: 'Manual library', exact: true }).click();
   await expect(page.getByRole('dialog').getByRole('button', { name: /All vehicles/ })).toHaveCount(0);

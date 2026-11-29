@@ -11,20 +11,25 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@better-auth/mongo-adapter": "1.7.27",
+    "better-auth": "1.7.27",
+    "lucide-react": "1.77.0",
+    "mongodb": "7.9.1",
     "next": "16.4.6",
     "react": "19.1.10",
     "react-dom": "19.1.10",
-    "lucide-react": "1.77.0",
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.56.0",
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "typescript": "^5.9.0",
     "tsx": "^4.20.0",
-    "@playwright/test": "^1.56.0"
+    "typescript": "^5.9.0"
   },
-  "engines": {"node": ">=22"}
+  "engines": {
+    "node": ">=22"
+  }
 }
