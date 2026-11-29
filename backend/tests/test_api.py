@@ -91,3 +91,17 @@ def test_duplicate_send_is_rejected(setup):
     assert store.acquire(owner['X-Session-ID'], thread['id'])
     assert client.post(f"/conversations/{thread['id']}/messages", headers=owner, json={'message': 'Again'}).status_code == 409
     rag.answer.assert_not_called()
+
+
+def test_combined_conversation_persists_scope_without_adding_a_fifth_manual(setup):
+    client, settings, _, rag = setup
+    owner = headers(settings)
+    thread = client.post('/conversations', headers=owner, json={'manual_id': 'all'})
+    assert thread.status_code == 201
+    ident = thread.json()['id']
+    assert client.post(f'/conversations/{ident}/messages', headers=owner,
+                       json={'message': 'Compare maintenance across all four'}).status_code == 200
+    assert rag.answer.call_args.args[1] == 'all'
+    assert client.get('/conversations', headers=owner).json()[0]['manual_id'] == 'all'
+    assert len(client.get('/manuals', headers=owner).json()) == 4
+    assert client.get('/manuals/all/pages/0', headers=owner).status_code == 404

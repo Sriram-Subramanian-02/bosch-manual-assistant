@@ -1,7 +1,7 @@
 export type Manual = { id: string; name: string; brand: string; category: string };
 export type Conversation = { id: string; manual_id: string; title: string; updated_at: string };
 export type Source = { id: number; manual_id: string; car: string; page: number; excerpt: string };
-export type Illustration = { id: string; manual_id: string; page: number };
+export type Illustration = { id: string; manual_id: string; car?: string; page: number };
 export type Message = {
   id: string; role: 'user' | 'assistant'; content: string; attachment?: string;
   sources: Source[]; images: Illustration[];
