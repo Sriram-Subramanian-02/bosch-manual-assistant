@@ -119,7 +119,7 @@ export default function Companion() {
   return <div className="workspace">
     {sidebar && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setSidebar(false)} />}
     <aside className={`sidebar ${sidebar ? 'is-open' : ''}`}>
-      <a className="brand" href="/" aria-label="Manual home"><span className="brand-mark"><BookOpen size={23} strokeWidth={2.3} /></span><span>manual<span className="brand-period">.</span></span></a>
+      <button className="brand" type="button" aria-label="Manual home" onClick={() => newChat('all')} disabled={busy}><span className="brand-mark"><BookOpen size={23} strokeWidth={2.3} /></span><span>manual<span className="brand-period">.</span></span></button>
       <p className="brand-subtitle">YOUR CAR, UNDERSTOOD.</p>
       <button className="new-chat" onClick={() => newChat()} disabled={busy}><Plus size={18} /> New conversation <span>↗</span></button>
       <div className="nav-label">YOUR GARAGE <span>04</span></div>

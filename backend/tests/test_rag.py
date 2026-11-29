@@ -35,9 +35,11 @@ def test_answer_excludes_wrong_vehicle_and_private_reasoning():
     rag = Rag(settings, Mock())
     rag.original_page = Mock(return_value='Original table with tyre-size labels')
     rag.embed = Mock(return_value=[0.0])
+    rag.expand_queries = Mock(side_effect=lambda question: [question])
+    rag.embed_texts = Mock(return_value=[[0.0]])
     rag.search = Mock(return_value=[SimpleNamespace(payload={
         'page_content': 'A passage', 'metadata': {'car_name': car, 'page_number': 42},
-    }) for car in ['Hyundai Exter', 'Tata Punch']])
+    }, id=car) for car in ['Hyundai Exter', 'Tata Punch']])
     rag.request = Mock(return_value={'message': {'content': [
         {'type': 'thinking', 'thinking': 'private reasoning'}, {'type': 'text', 'text': 'Answer [1]'},
     ]}})
@@ -60,9 +62,11 @@ def test_all_vehicles_balances_retrieval_and_keeps_same_page_sources_distinct():
     rag = Rag(settings, Mock())
     rag.original_page = Mock(return_value='Original table with tyre-size labels')
     rag.embed = Mock(return_value=[0.0])
+    rag.expand_queries = Mock(side_effect=lambda question: [question])
+    rag.embed_texts = Mock(return_value=[[0.0]])
 
     def search(collection, vector, manual_id, limit):
-        return [SimpleNamespace(score=0.8, payload={
+        return [SimpleNamespace(id=manual_id, score=0.8, payload={
             'page_content': f'{manual_id} evidence',
             'metadata': {'car_name': MANUALS[manual_id]['name'], 'page_number': 26,
                          'image_ids': [f'{manual_id}.png']},
@@ -71,10 +75,11 @@ def test_all_vehicles_balances_retrieval_and_keeps_same_page_sources_distinct():
     rag.request = Mock(return_value={'message': {'content': [{'type': 'text', 'text': 'Comparison'}]}})
     try:
         result = rag.answer('Compare all four', 'all', 'data:image/png;base64,test', [])
-        assert rag.embed.call_count == 2
+        assert rag.embed.call_count == 1
+        rag.embed_texts.assert_called_once()
         calls = [call.args for call in rag.search.call_args_list]
         assert {(c[0], c[2], c[3]) for c in calls} == {
-            (collection, ident, limit) for ident in MANUALS for collection, limit in [('chunks', 4), ('images', 1)]
+            (collection, ident, limit) for ident in MANUALS for collection, limit in [('chunks', 10), ('images', 1)]
         }
         assert len(result['sources']) == 4
         assert {s['manual_id'] for s in result['sources']} == set(MANUALS)
@@ -100,6 +105,8 @@ def test_all_vehicles_handles_missing_evidence_without_inventing_sources():
     rag = Rag(settings, Mock())
     rag.original_page = Mock(return_value='Original table with tyre-size labels')
     rag.embed = Mock(return_value=[0.0])
+    rag.expand_queries = Mock(side_effect=lambda question: [question])
+    rag.embed_texts = Mock(return_value=[[0.0]])
     rag.search = Mock(return_value=[])
     rag.request = Mock()
     try:
@@ -115,7 +122,9 @@ def test_truncated_answer_is_not_returned_as_a_complete_comparison():
     rag = Rag(SimpleNamespace(cohere_key='test', chunks='chunks', images='images', chat_model='chat'), Mock())
     rag.original_page = Mock(return_value='')
     rag.embed = Mock(return_value=[0.0])
-    rag.search = Mock(return_value=[SimpleNamespace(payload={
+    rag.expand_queries = Mock(side_effect=lambda question: [question])
+    rag.embed_texts = Mock(return_value=[[0.0]])
+    rag.search = Mock(return_value=[SimpleNamespace(id='point', payload={
         'page_content': 'Some evidence', 'metadata': {'car_name': 'Hyundai Exter', 'page_number': 1},
     })])
     rag.request = Mock(return_value={'finish_reason': 'MAX_TOKENS', 'message': {
