@@ -70,11 +70,13 @@ Semantic search and semantic chunking are different concepts. Semantic search fi
 
 ### 1. Build the retrieval context
 
-The backend combines the current question, up to two recent user questions from the last six messages, the selected vehicle when applicable, and a matching illustration's description when an image was uploaded. This helps resolve follow-ups such as “What about the rear tyres?”
+The latest question defines the search topic. When conversation history or an uploaded-image match is available, a short Cohere call resolves the question into a standalone query. The last six messages are supplied separately as context, only to resolve references such as “How do I activate it?” or “What about the rear tyres?”. A self-contained question such as “Where is the VIN?” should stay on that topic even after discussing child locks.
+
+The selected vehicle scopes retrieval, and an uploaded illustration's description can help resolve an image-related question. Earlier questions are never concatenated into the search query. If resolution fails, times out after 20 seconds, or returns invalid/truncated output, retrieval uses the latest question alone; an ambiguous follow-up may then need clarification.
 
 ### 2. Generate multiple search queries
 
-Cohere generates up to three alternate formulations of the retrieval query. The original query is always retained.
+Cohere generates up to three alternate formulations of the standalone retrieval query. That query is always retained.
 
 ```text
 Original:
@@ -89,6 +91,8 @@ Tata Nexon front and rear tyre inflation recommendations
 The prompt asks the model to preserve vehicle names, sizes, variants, units and load conditions without inventing facts. The generated text is used as search queries, not as answer evidence.
 
 Blank, duplicate and oversized rewrites are discarded. Query generation uses a 20-second request timeout. If it fails or returns malformed/truncated output, retrieval continues with the original query.
+
+Query resolution, expansion and illustration selection request [structured JSON output](https://docs.cohere.com/docs/structured-outputs) with explicit schemas. They use a bounded reasoning budget and parse only the final text block; reasoning blocks are never used as queries or displayed. Invalid or truncated output follows each step's fallback.
 
 ### 3. Embed and search
 
@@ -187,13 +191,17 @@ Display images are normalized RGB PNGs stored as base64 strings in MongoDB's `en
 
 ### Images associated with a text question
 
-RRF retrieves passages, tables or image descriptions. Their image IDs are used to load related illustrations from MongoDB. The interface displays up to two illustrations for one vehicle, or one per vehicle in All vehicles. Selection follows the associated IDs of retrieved evidence.
+RRF retrieves passages, tables or image descriptions. Their image IDs become illustration candidates, not automatic display choices. A text or table record can link every image on its page, including unrelated illustrations.
+
+After generating the answer, the backend loads each candidate's individual `Image` description from `owners_manual_chunks`, matching image ID, vehicle and page. It asks the existing Cohere chat model to select only illustrations that directly help answer the standalone question, preferring evidence cited in the answer. A cited page alone does not qualify every image on that page.
+
+Selection is bounded to 64 candidates and a 20-second model request. Returned candidate numbers are validated and deduplicated; the interface displays at most two illustrations for one vehicle, or one per vehicle in All vehicles. Missing descriptions, irrelevant candidates, invalid model output or an unavailable selection service produce zero images while preserving the answer and page citations. Selected IDs load display bytes from MongoDB. This is an image relevance selection step, not a dedicated passage reranker.
 
 ### Uploaded images
 
 The backend validates the upload, converts it to RGB, resizes it to fit within 1,024 × 1,024 pixels, generates an image query embedding and searches the visual collection with vehicle filters.
 
-The highest-scoring match's description informs text retrieval, and matched illustration evidence also enters answer generation. Image search retrieves up to two matches for one vehicle or one per vehicle in All vehicles. Image rankings remain separate from text RRF rankings.
+The highest-scoring match's description can help resolve an image-related question, and matched illustration evidence also enters answer generation. Image search retrieves up to two matches for one vehicle or one per vehicle in All vehicles. Image rankings remain separate from text RRF rankings. Matched illustrations still pass the same description-based relevance selection before display.
 
 This is similarity search against manual illustrations, not direct visual diagnosis of a vehicle or fault.
 
@@ -361,7 +369,7 @@ With Google Chrome already installed:
 PLAYWRIGHT_CHANNEL=chrome npm run test:e2e
 ```
 
-Automated tests use mocked model/database responses. They cover RRF, query-generation fallback, embedding validation, vehicle filtering, conversation ownership, request limits, signed sessions and browser flows. They do not spend provider API credits or benchmark retrieval accuracy.
+Automated tests use mocked model/database responses. They cover RRF, query-generation and standalone-question fallback, embedding validation, vehicle filtering, image selection validation, conversation ownership, request limits, signed sessions and browser flows. The child-lock → VIN regression checks that the search stays on the latest topic and earlier lock/key-fob images are excluded even when they appear first in retrieved evidence. They do not spend provider API credits or benchmark retrieval accuracy.
 
 ## Troubleshooting
 
@@ -379,6 +387,8 @@ Automated tests use mocked model/database responses. They cover RRF, query-gener
 ## Limitations and data rights
 
 RRF increases query coverage at the cost of an extra generation call, more query embeddings and more searches. Its accuracy benefit needs measurement against representative questions.
+
+Standalone-question resolution (when context is present) and illustration selection (when described candidates exist) each add an optional model call. These decisions remain model judgments; they reduce topic carryover and unrelated images but do not guarantee relevance. No embedding rebuild is needed for these steps.
 
 Source extraction can lose table structure or produce incomplete image descriptions. The answer model can still misinterpret evidence. Verify specifications against the original handbook.
 
