@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { session } from '@/lib/session';
+import { authenticatedSession } from '@/lib/auth';
 import { sameOrigin } from '@/lib/origin';
 
 export const runtime = 'nodejs';
@@ -17,10 +17,10 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   }
   const base = process.env.FASTAPI_URL;
   const key = process.env.API_PROXY_KEY;
-  const secret = process.env.SESSION_SECRET;
-  if (!base || !key || !secret) return NextResponse.json({ detail: 'The service has not been configured yet.' }, { status: 503 });
   try {
-    const visitor = session(request.cookies.get('manual_session')?.value, secret);
+    const visitor = await authenticatedSession(request.headers);
+    if (!visitor) return NextResponse.json({ detail: 'Please sign in to continue.' }, { status: 401 });
+    if (!base || !key) return NextResponse.json({ detail: 'The service has not been configured yet.' }, { status: 503 });
     let body: Uint8Array | undefined;
     if (request.body) {
       const reader = request.body.getReader();
@@ -40,7 +40,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     }
     const result = await fetch(`${base.replace(/\/$/, '')}/${path}`, {
       method: request.method,
-      headers: { 'Content-Type': 'application/json', 'X-API-Key': key, 'X-Session-ID': visitor.id },
+      headers: { 'Content-Type': 'application/json', 'X-API-Key': key, 'X-Session-ID': visitor.user.id },
       body: body as BodyInit | undefined, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(240_000),
     });
     const response = new NextResponse(result.body, { status: result.status, headers: {
@@ -48,9 +48,6 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       'Cache-Control': result.headers.get('cache-control') || 'no-store',
       ...(result.headers.get('x-page-count') ? { 'X-Page-Count': result.headers.get('x-page-count')! } : {}),
     } });
-    response.cookies.set('manual_session', visitor.cookie, {
-      httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 30,
-    });
     return response;
   } catch {
     return NextResponse.json({ detail: 'Could not reach the answer service. Please try again.' }, { status: 503 });

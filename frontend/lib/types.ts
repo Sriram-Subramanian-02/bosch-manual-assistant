@@ -10,6 +10,7 @@ export type Message = {
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`/api/${path}`, { ...options, headers: { 'Content-Type': 'application/json', ...options?.headers } });
   if (!response.ok) {
+    if (response.status === 401 && typeof window !== 'undefined') window.location.replace('/sign-in');
     const error = await response.json().catch(() => ({}));
     throw new Error(typeof error.detail === 'string' ? error.detail : 'Something went wrong. Please try again.');
   }

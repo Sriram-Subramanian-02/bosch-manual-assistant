@@ -6,6 +6,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api, Conversation, Manual, Message, Source } from '@/lib/types';
 import CarArt from './car-art';
+import AccountMenu, { type AccountUser } from './account-menu';
 
 const starters = [
   { icon: Gauge, title: 'Find the right tyre pressure', text: 'What tyre pressure is recommended for normal and full loads?', tag: 'EVERYDAY ESSENTIALS' },
@@ -14,7 +15,7 @@ const starters = [
   { icon: ShieldCheck, title: 'Get to know safety features', text: 'How do I use the child safety locks?', tag: 'SAFETY FIRST' },
 ];
 
-export default function Companion() {
+export default function Companion({ user }: { user: AccountUser }) {
   const [manuals, setManuals] = useState<Manual[]>([]);
   const [threads, setThreads] = useState<Conversation[]>([]);
   const [manualId, setManualId] = useState('all');
@@ -137,7 +138,7 @@ export default function Companion() {
           <button className="delete-thread" aria-label={`Delete ${t.title}`} onClick={() => void removeThread(t)} disabled={busy}><Trash2 size={13} /></button>
         </div>)}
       </div>
-      <div className="sidebar-bottom"><span className="avatar">D</span><div><strong>Your driver’s space</strong><small>Your own conversation history</small></div><ShieldCheck size={17} /></div>
+      <AccountMenu user={user} disabled={busy} />
     </aside>
 
     <main className="main">

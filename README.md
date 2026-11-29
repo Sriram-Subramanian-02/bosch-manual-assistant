@@ -25,6 +25,7 @@ Answers reflect these documents. Specifications may differ for other model years
 - Upload an image to find similar illustrations in the manuals.
 - View related illustrations and original PDF pages.
 - Continue or delete saved conversations.
+- Register with an email and password and access your conversations across browsers and devices.
 - Use the responsive interface on desktop and mobile.
 - Click the Manual logo to return to a fresh All vehicles conversation in the same tab.
 
@@ -33,6 +34,7 @@ Answers reflect these documents. Specifications may differ for other model years
 ```mermaid
 flowchart TD
     Browser[Browser] --> Next[Next.js frontend and API proxy]
+    Next --> AuthDB[MongoDB accounts and sessions]
     Next --> API[FastAPI backend]
     API --> Cohere[Cohere query generation, embeddings and answers]
     API --> Qdrant[Qdrant vector collections]
@@ -45,7 +47,8 @@ The browser calls the Next.js API proxy. The proxy forwards authenticated reques
 | Component | Technology | Responsibility |
 | --- | --- | --- |
 | Interface | Next.js, React, TypeScript | Chat, vehicle selection and source viewer |
-| API proxy | Next.js server routes | Signed browser sessions and backend requests |
+| Authentication | Better Auth, email/password, MongoDB | Account sign-in and revocable sessions |
+| API proxy | Next.js server routes | Validate account sessions and forward backend requests |
 | Backend | FastAPI | Retrieval and application services |
 | Language model | Cohere | Query rewriting and grounded answer generation |
 | Vector database | Qdrant | Similarity search over text and images |
@@ -70,11 +73,13 @@ Semantic search and semantic chunking are different concepts. Semantic search fi
 
 ### 1. Build the retrieval context
 
-The backend combines the current question, up to two recent user questions from the last six messages, the selected vehicle when applicable, and a matching illustration's description when an image was uploaded. This helps resolve follow-ups such as “What about the rear tyres?”
+The latest question defines the search topic. When conversation history or an uploaded-image match is available, a short Cohere call resolves the question into a standalone query. The last six messages are supplied separately as context, only to resolve references such as “How do I activate it?” or “What about the rear tyres?”. A self-contained question such as “Where is the VIN?” should stay on that topic even after discussing child locks.
+
+The selected vehicle scopes retrieval, and an uploaded illustration's description can help resolve an image-related question. Earlier questions are never concatenated into the search query. If resolution fails, times out after 20 seconds, or returns invalid/truncated output, retrieval uses the latest question alone; an ambiguous follow-up may then need clarification.
 
 ### 2. Generate multiple search queries
 
-Cohere generates up to three alternate formulations of the retrieval query. The original query is always retained.
+Cohere generates up to three alternate formulations of the standalone retrieval query. That query is always retained.
 
 ```text
 Original:
@@ -89,6 +94,8 @@ Tata Nexon front and rear tyre inflation recommendations
 The prompt asks the model to preserve vehicle names, sizes, variants, units and load conditions without inventing facts. The generated text is used as search queries, not as answer evidence.
 
 Blank, duplicate and oversized rewrites are discarded. Query generation uses a 20-second request timeout. If it fails or returns malformed/truncated output, retrieval continues with the original query.
+
+Query resolution, expansion and illustration selection request [structured JSON output](https://docs.cohere.com/docs/structured-outputs) with explicit schemas. They use a bounded reasoning budget and parse only the final text block; reasoning blocks are never used as queries or displayed. Invalid or truncated output follows each step's fallback.
 
 ### 3. Embed and search
 
@@ -187,13 +194,17 @@ Display images are normalized RGB PNGs stored as base64 strings in MongoDB's `en
 
 ### Images associated with a text question
 
-RRF retrieves passages, tables or image descriptions. Their image IDs are used to load related illustrations from MongoDB. The interface displays up to two illustrations for one vehicle, or one per vehicle in All vehicles. Selection follows the associated IDs of retrieved evidence.
+RRF retrieves passages, tables or image descriptions. Their image IDs become illustration candidates, not automatic display choices. A text or table record can link every image on its page, including unrelated illustrations.
+
+After generating the answer, the backend loads each candidate's individual `Image` description from `owners_manual_chunks`, matching image ID, vehicle and page. It asks the existing Cohere chat model to select only illustrations that directly help answer the standalone question, preferring evidence cited in the answer. A cited page alone does not qualify every image on that page.
+
+Selection is bounded to 64 candidates and a 20-second model request. Returned candidate numbers are validated and deduplicated; the interface displays at most two illustrations for one vehicle, or one per vehicle in All vehicles. Missing descriptions, irrelevant candidates, invalid model output or an unavailable selection service produce zero images while preserving the answer and page citations. Selected IDs load display bytes from MongoDB. This is an image relevance selection step, not a dedicated passage reranker.
 
 ### Uploaded images
 
 The backend validates the upload, converts it to RGB, resizes it to fit within 1,024 × 1,024 pixels, generates an image query embedding and searches the visual collection with vehicle filters.
 
-The highest-scoring match's description informs text retrieval, and matched illustration evidence also enters answer generation. Image search retrieves up to two matches for one vehicle or one per vehicle in All vehicles. Image rankings remain separate from text RRF rankings.
+The highest-scoring match's description can help resolve an image-related question, and matched illustration evidence also enters answer generation. Image search retrieves up to two matches for one vehicle or one per vehicle in All vehicles. Image rankings remain separate from text RRF rankings. Matched illustrations still pass the same description-based relevance selection before display.
 
 This is similarity search against manual illustrations, not direct visual diagnosis of a vehicle or fault.
 
@@ -203,7 +214,7 @@ Each source identifies both a vehicle and a zero-based PDF page. The interface d
 
 Clicking a source opens an original page rendered by PyMuPDF. PDF page numbers may differ from page numbers printed inside the handbook.
 
-## Conversation context, caching and session isolation
+## Conversation context and caching
 
 MongoDB stores successful user/assistant turns and upload previews in separate collections:
 
@@ -211,17 +222,29 @@ MongoDB stores successful user/assistant turns and upload previews in separate c
 - `manual_messages_v2`
 - `manual_rate_limits_v2`
 
-The final answer receives the last six messages. Retrieval uses up to two recent user questions from that window. Conversation history provides follow-up context; each new question still runs retrieval and generation.
+The final answer receives the last six messages. Retrieval resolves the current question using that window only when needed for context, then searches with the standalone question and its rewrites. Each new question still runs retrieval and generation.
 
 The original Streamlit application has a FAISS semantic answer cache that can reuse answers for similar questions. That cache belongs to the Streamlit pipeline. The shared ingestion toolkit also uses `.data/embeddings.sqlite` to reuse document/image embeddings during rebuilds. Conversation history, semantic answer caching and ingestion caching serve different purposes.
 
-Next.js signs an anonymous browser identity in an HttpOnly cookie. FastAPI uses that identity to enforce conversation ownership. This is browser-session isolation, not an account system. Clearing cookies or rotating `SESSION_SECRET` loses access to earlier conversations.
+## Email/password sign-in and account isolation
 
-The cookie renews for 30 days. Stored conversations remain until deleted, and the newest 100 turns are displayed. Legacy Streamlit conversations are kept separately.
+Better Auth runs in Next.js and handles email/password registration and sign-in. Registration signs the user in immediately. Passwords must contain 12–128 characters, enforced on the server as well as in the form. Better Auth hashes passwords with scrypt and a unique random salt; plaintext passwords are never stored in MongoDB or returned in API responses. The app stores authentication data in separate collections in the `bosch` database:
 
-Other controls include server-side credentials, a shared secret between Next.js and FastAPI, origin checks for mutations, a per-browser limit of 10 conversation creations/messages per minute and a per-conversation generation lock.
+- `manual_auth_users`: profile and stable UUID used for conversation ownership.
+- `manual_auth_credentials`: password hashes with `providerId: credential`, linked to the user by `userId`. Email addresses live in `manual_auth_users`; the user record does not contain a password.
+- `manual_auth_sessions`: revocable sessions, expiring after seven days and refreshed after one day of activity.
+- `manual_auth_verifications`: reserved for authentication verification tokens when email delivery is configured.
+- `manual_auth_rate_limits`: shared authentication request counters.
 
-Uploads accept PNG, JPEG and WebP, limited to 2 MB and 20 megapixels. The per-browser rate limit is not a global spending limit or a replacement for authentication on a public deployment.
+The browser receives an HttpOnly session cookie, marked Secure on HTTPS. Next.js checks the session against MongoDB for both the chat page and every proxied API request; a cookie alone is insufficient. Signed-out requests receive a sign-in redirect or API `401`. Sign-out revokes the stored session. Successful authentication requires a valid stored session and an application-generated UUID. Email ownership is not verified: new users retain `emailVerified: false`. An email delivery service is needed before enabling verification and self-service forgotten-password recovery; neither is offered by the current UI.
+
+The proxy passes the authenticated account UUID as `X-Session-ID`, alongside the server-only `API_PROXY_KEY`. It ignores browser-supplied owner headers. FastAPI uses the UUID to enforce conversation ownership. Signing back in to the same account restores access to that account's saved conversations, including on another device.
+
+Old anonymous-browser conversations and legacy Streamlit conversations are not automatically assigned to email/password accounts. Google sign-in is disabled. Existing Google-only records are retained, and registering the same email cannot overwrite an existing account or set its password. Such accounts need a controlled migration or verified password-reset flow before password login can be used. Stored conversations remain until deleted, and the newest 100 turns are displayed. Rotating `SESSION_SECRET` invalidates session cookies; treat it as persistent application configuration.
+
+Other controls include origin validation for authentication and chat mutations, 10 login attempts and 5 registrations per minute per IP, a per-account limit of 10 conversation creations/messages per minute and a per-conversation generation lock. There is no anonymous sign-in bypass. On Vercel the limiter uses the platform-supplied IP header; local development uses a shared counter.
+
+Uploads accept PNG, JPEG and WebP, limited to 2 MB and 20 megapixels. Account authentication and per-account limits do not impose a global provider-spending cap.
 
 ## Repository map
 
@@ -229,6 +252,9 @@ Uploads accept PNG, JPEG and WebP, limited to 2 MB and 20 megapixels. The per-br
 | --- | --- |
 | [frontend/components/companion.tsx](frontend/components/companion.tsx) | Chat, vehicle selection, images and source panel |
 | [frontend/app/api](frontend/app/api) | Browser-to-backend API proxy |
+| [frontend/lib/auth-config.ts](frontend/lib/auth-config.ts) | Password, session and authentication policy |
+| [frontend/lib/auth.ts](frontend/lib/auth.ts) | MongoDB adapter and server-side session validation |
+| [frontend/components/sign-in.tsx](frontend/components/sign-in.tsx) | Email/password registration and sign-in screen |
 | [backend/app/main.py](backend/app/main.py) | FastAPI endpoints and request controls |
 | [backend/app/rag.py](backend/app/rag.py) | Query expansion, retrieval and generation |
 | [backend/app/retrieval.py](backend/app/retrieval.py) | Reciprocal Rank Fusion |
@@ -268,7 +294,9 @@ Do not overwrite existing environment files containing working credentials.
 | --- | --- |
 | `FASTAPI_URL` | `http://127.0.0.1:8001` |
 | `API_PROXY_KEY` | Same secret as the backend |
-| `SESSION_SECRET` | Separate secret for browser session signatures |
+| `SESSION_SECRET` | Persistent secret of at least 32 characters for session signatures |
+| `BETTER_AUTH_URL` | `http://localhost:3000`; deployed frontend origin in production |
+| `MONGO_DB_URL` | Atlas connection string; authentication uses separate collections in `bosch` |
 
 Use random secrets of at least 32 characters. Generate each separately:
 
@@ -277,6 +305,18 @@ python3 -c 'import secrets; print(secrets.token_urlsafe(48))'
 ```
 
 Keep secrets in ignored environment files or hosting configuration. Never prefix them with `NEXT_PUBLIC_`.
+
+### Authentication setup
+
+Set the frontend's `MONGO_DB_URL`, `SESSION_SECRET` and `BETTER_AUTH_URL`. MongoDB must allow connections from the frontend host as well as the backend host. Better Auth creates its MongoDB collections and indexes; no SQL migration is required. Use MongoDB Atlas or a replica set for registration transactions.
+
+Open the application, choose **Create an account**, and enter your name, email address and password. The application normalizes email case and rejects duplicate registrations without replacing the stored password. Returning users sign in with the same email/password. No Google OAuth credentials or external identity provider are required. Restart Next.js after changing authentication configuration.
+
+With `npm run dev`, authentication accepts HTTP/HTTPS origins on any port for `localhost`, `127.0.0.1` and `[::1]`, including embedded previews. The chat proxy also accepts these local port changes when its request host is loopback. This exception applies only to `NODE_ENV=development`; production authentication continues to trust only `BETTER_AUTH_URL`. Lookalike domains and LAN addresses are not included.
+
+This setup does not send emails. Add an email provider before enabling email verification or forgotten-password recovery; do not implement password recovery based only on knowing an email address.
+
+Reference: [Better Auth email/password authentication](https://better-auth.com/docs/authentication/email-password).
 
 ### 2. Start FastAPI
 
@@ -326,13 +366,15 @@ Import the repository into Vercel with:
 - Framework: Next.js.
 - Root directory: `frontend`.
 - Node.js: 24.x.
-- Server-side variables: `FASTAPI_URL`, `API_PROXY_KEY`, `SESSION_SECRET`.
+- Server-side variables: `FASTAPI_URL`, `API_PROXY_KEY`, `SESSION_SECRET`, `BETTER_AUTH_URL`, `MONGO_DB_URL`.
 
 Set `FASTAPI_URL` to the deployed backend HTTPS URL. The shared `API_PROXY_KEY` must match the backend value. Redeploy after environment changes.
 
+Set `BETTER_AUTH_URL` to the deployed **frontend** HTTPS origin. Allow MongoDB access from both deployment environments. No OAuth redirect registration is needed. Google client environment variables can be removed; they are no longer read by the application.
+
 The proxy has a 240-second backend timeout and declares a 300-second function duration. Check that the selected hosting runtime supports these settings. Cold starts and provider latency contribute to response time.
 
-After deployment, verify a question, a citation, an illustration and persisted conversation history. Restrict access appropriately for a demo or add account authentication and global usage controls before wider use.
+After deployment, verify account creation, password sign-in, a question, a citation, an illustration, persisted conversation history and sign-out. Add global usage controls if needed before wider use.
 
 References: [Vercel build settings](https://vercel.com/docs/builds/configure-a-build), [environment variables](https://vercel.com/docs/environment-variables).
 
@@ -361,7 +403,9 @@ With Google Chrome already installed:
 PLAYWRIGHT_CHANNEL=chrome npm run test:e2e
 ```
 
-Automated tests use mocked model/database responses. They cover RRF, query-generation fallback, embedding validation, vehicle filtering, conversation ownership, request limits, signed sessions and browser flows. They do not spend provider API credits or benchmark retrieval accuracy.
+Unit tests use mocked providers and database adapters. They cover RRF, query-generation and standalone-question fallback, embedding validation, vehicle filtering, image selection validation, conversation ownership, request limits, session expiry/revocation, salted password hashing, valid/invalid login, duplicate registration, password bounds, authentication rate limits and origin validation. The child-lock → VIN regression checks that the search stays on the latest topic and earlier lock/key-fob images are excluded even when they appear first in retrieved evidence.
+
+Browser tests require configured local frontend secrets/MongoDB and a running FastAPI backend. They create isolated test users and signed sessions in the real authentication collections and remove their test users, credentials, sessions and conversations afterward. Chat UI tests mock answer responses; the account-isolation test creates a real empty conversation, checks cross-account denial and signs out. No application test bypass exists. These tests do not spend model-provider credits or benchmark retrieval accuracy. The registration browser test uses the real signup/login endpoints and MongoDB, confirms hashed credential storage, checks password confirmation and incorrect-password errors, and verifies that the same conversation remains accessible after signing out and back in.
 
 ## Troubleshooting
 
@@ -372,13 +416,19 @@ Automated tests use mocked model/database responses. They cover RRF, query-gener
 | Qdrant filter error | Bootstrap and collection configuration |
 | MongoDB connection failure | Connection string, database permissions and network access |
 | Missing illustration | Matching Qdrant image ID and MongoDB `file_name` |
-| Old conversations disappear | Browser cookies or `SESSION_SECRET` changes |
+| Cannot create account | Use a valid email, matching 12–128 character passwords and a name; existing accounts cannot be registered again |
+| Too many sign-in attempts | Wait a minute; local development shares one rate-limit counter |
+| Address not allowed for sign-in | Use `npm run dev` for changing localhost preview ports; production must use the configured `BETTER_AUTH_URL` |
+| Sign-in unavailable | Frontend MongoDB access, matching `BETTER_AUTH_URL` and persistent `SESSION_SECRET` |
+| Old conversations disappear | Sign in with the same account; old anonymous histories are not migrated |
 | Incomplete specification | Original PDF variant and table headings |
 | Slow answer | Query generation, provider latency and all-vehicle workload |
 
 ## Limitations and data rights
 
 RRF increases query coverage at the cost of an extra generation call, more query embeddings and more searches. Its accuracy benefit needs measurement against representative questions.
+
+Standalone-question resolution (when context is present) and illustration selection (when described candidates exist) each add an optional model call. These decisions remain model judgments; they reduce topic carryover and unrelated images but do not guarantee relevance. No embedding rebuild is needed for these steps.
 
 Source extraction can lose table structure or produce incomplete image descriptions. The answer model can still misinterpret evidence. Verify specifications against the original handbook.
 

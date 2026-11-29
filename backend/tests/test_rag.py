@@ -64,6 +64,9 @@ def test_all_vehicles_balances_retrieval_and_keeps_same_page_sources_distinct():
     rag.embed = Mock(return_value=[0.0])
     rag.expand_queries = Mock(side_effect=lambda question: [question])
     rag.embed_texts = Mock(return_value=[[0.0]])
+    rag.select_images = Mock(side_effect=lambda question, answer, candidates, combined: [
+        {k: c[k] for k in ('id', 'manual_id', 'car', 'page')} for c in candidates
+    ])
 
     def search(collection, vector, manual_id, limit):
         return [SimpleNamespace(id=manual_id, score=0.8, payload={
