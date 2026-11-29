@@ -312,6 +312,8 @@ Set the frontend's `MONGO_DB_URL`, `SESSION_SECRET` and `BETTER_AUTH_URL`. Mongo
 
 Open the application, choose **Create an account**, and enter your name, email address and password. The application normalizes email case and rejects duplicate registrations without replacing the stored password. Returning users sign in with the same email/password. No Google OAuth credentials or external identity provider are required. Restart Next.js after changing authentication configuration.
 
+With `npm run dev`, authentication accepts HTTP/HTTPS origins on any port for `localhost`, `127.0.0.1` and `[::1]`, including embedded previews. The chat proxy also accepts these local port changes when its request host is loopback. This exception applies only to `NODE_ENV=development`; production authentication continues to trust only `BETTER_AUTH_URL`. Lookalike domains and LAN addresses are not included.
+
 This setup does not send emails. Add an email provider before enabling email verification or forgotten-password recovery; do not implement password recovery based only on knowing an email address.
 
 Reference: [Better Auth email/password authentication](https://better-auth.com/docs/authentication/email-password).
@@ -416,6 +418,7 @@ Browser tests require configured local frontend secrets/MongoDB and a running Fa
 | Missing illustration | Matching Qdrant image ID and MongoDB `file_name` |
 | Cannot create account | Use a valid email, matching 12–128 character passwords and a name; existing accounts cannot be registered again |
 | Too many sign-in attempts | Wait a minute; local development shares one rate-limit counter |
+| Address not allowed for sign-in | Use `npm run dev` for changing localhost preview ports; production must use the configured `BETTER_AUTH_URL` |
 | Sign-in unavailable | Frontend MongoDB access, matching `BETTER_AUTH_URL` and persistent `SESSION_SECRET` |
 | Old conversations disappear | Sign in with the same account; old anonymous histories are not migrated |
 | Incomplete specification | Original PDF variant and table headings |

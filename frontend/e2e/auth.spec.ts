@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { loginTestAccount } from './fixtures';
+import { localPreview } from './local-preview';
 
 test('signed-out users see sign-in and cannot call the chat API with legacy cookies or owner headers', async ({ page, context }) => {
   await context.addCookies([{ name: 'manual_session', value: 'old-anonymous-cookie', url: 'http://localhost:3000' }]);
@@ -35,7 +36,9 @@ test('accounts cannot read each other’s conversations and sign-out revokes acc
   }
 });
 
-test('email registration, password validation, sign-out and login preserve account-owned conversations', async ({ page, context, baseURL }) => {
+for (const preview of [false, true]) test(`email registration and login preserve conversations ${preview ? 'through a changing preview port' : 'on the app port'}`, async ({ page, context, baseURL }) => {
+  const proxy = preview ? await localPreview(baseURL!) : null;
+  const appURL = proxy?.url || baseURL!;
   const { MongoClient } = await import('mongodb');
   const { randomUUID } = await import('node:crypto');
   const client = new MongoClient(process.env.MONGO_DB_URL!);
@@ -43,7 +46,7 @@ test('email registration, password validation, sign-out and login preserve accou
   const email = `e2e-password-${randomUUID()}@example.com`;
   const password = 'A private test passphrase 123!';
   try {
-    await page.goto('/sign-in');
+    await page.goto(`${appURL}/sign-in`);
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Create an account', exact: true }).click();
     await page.getByLabel('Name', { exact: true }).fill('Password driver');
@@ -54,7 +57,7 @@ test('email registration, password validation, sign-out and login preserve accou
     await expect(page.getByRole('alert').filter({ hasText: 'Your passwords do not match.' })).toBeVisible();
     await page.getByLabel('Confirm password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Create account', exact: true }).click();
-    await expect(page).toHaveURL(baseURL! + '/');
+    await expect(page).toHaveURL(appURL + '/');
     const user = await db.collection('manual_auth_users').findOne({ email });
     expect(user?.emailVerified).toBe(false);
     const credential = await db.collection('manual_auth_credentials').findOne({ userId: user!._id });
@@ -62,21 +65,21 @@ test('email registration, password validation, sign-out and login preserve accou
     expect(credential?.password).toBeTruthy();
     expect(credential?.password).not.toBe(password);
     expect(user).not.toHaveProperty('password');
-    const created = await context.request.post('/api/conversations', { headers: { origin: baseURL! }, data: { manual_id: 'verna' } });
+    const created = await context.request.post(`${appURL}/api/conversations`, { headers: { origin: appURL }, data: { manual_id: 'verna' } });
     expect(created.status()).toBe(201);
     const thread = await created.json();
     await page.getByRole('button', { name: 'Open navigation' }).click();
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await expect(page).toHaveURL(/\/sign-in/);
-    expect((await context.request.get(`/api/conversations/${thread.id}/messages`)).status()).toBe(401);
+    expect((await context.request.get(`${appURL}/api/conversations/${thread.id}/messages`)).status()).toBe(401);
     await page.getByLabel('Email address').fill(email.toUpperCase());
     await page.getByLabel('Password', { exact: true }).fill('Wrong password 123!');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'Email or password is incorrect.' })).toBeVisible();
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await expect(page).toHaveURL(baseURL! + '/');
-    expect((await context.request.get(`/api/conversations/${thread.id}/messages`)).status()).toBe(200);
+    await expect(page).toHaveURL(appURL + '/');
+    expect((await context.request.get(`${appURL}/api/conversations/${thread.id}/messages`)).status()).toBe(200);
   } finally {
     const user = await db.collection('manual_auth_users').findOne({ email });
     if (user) {
@@ -88,5 +91,6 @@ test('email registration, password validation, sign-out and login preserve accou
       await db.collection('manual_auth_users').deleteOne({ _id: user._id });
     }
     await client.close();
+    await proxy?.close();
   }
 });

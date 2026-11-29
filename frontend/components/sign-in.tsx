@@ -26,7 +26,9 @@ export default function SignIn() {
         ? await authClient.signUp.email({ name, email, password })
         : await authClient.signIn.email({ email, password });
       if (result.error) {
-        setError(result.error.status === 429 ? 'Too many attempts. Please wait a minute and try again.'
+        setError(['INVALID_ORIGIN', 'MISSING_OR_NULL_ORIGIN'].includes(result.error.code || '')
+          ? 'This address is not allowed for sign-in. Open the app at its configured address.'
+          : result.error.status === 429 ? 'Too many attempts. Please wait a minute and try again.'
           : result.error.status >= 500 ? 'Sign-in is temporarily unavailable. Please try again.'
           : registering ? 'Could not create your account. Check your details or try signing in.'
           : 'Email or password is incorrect.');

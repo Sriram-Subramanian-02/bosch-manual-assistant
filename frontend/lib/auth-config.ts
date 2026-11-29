@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { BetterAuthOptions } from 'better-auth';
+import { isLoopbackOrigin } from './origin';
 
 export function authOptions(env: NodeJS.ProcessEnv): BetterAuthOptions {
   const secret = env.SESSION_SECRET;
@@ -13,7 +14,11 @@ export function authOptions(env: NodeJS.ProcessEnv): BetterAuthOptions {
   }
   return {
     appName: 'Manual', baseURL: base.origin, secret,
-    trustedOrigins: [base.origin],
+    // Local previews use changing ports. Only development accepts loopback origins.
+    trustedOrigins: env.NODE_ENV === 'development' ? (request) => {
+      const origin = request?.headers.get('origin');
+      return [base.origin, ...(isLoopbackOrigin(origin) ? [origin!] : [])];
+    } : [base.origin],
     emailAndPassword: {
       enabled: true, minPasswordLength: 12, maxPasswordLength: 128,
       autoSignIn: true,

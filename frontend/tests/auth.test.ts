@@ -37,10 +37,10 @@ test('valid, tampered, expired and revoked sessions are checked against storage'
   assert.equal(await auth.api.getSession({ headers: new Headers({ cookie: expiredCookie }) }), null);
 });
 
-function testAuth() {
+function testAuth(overrides: Partial<NodeJS.ProcessEnv> = {}) {
   const db: Record<string, any[]> = { manual_auth_users: [], manual_auth_sessions: [],
     manual_auth_credentials: [], manual_auth_verifications: [], manual_auth_rate_limits: [] };
-  const auth = betterAuth({ ...authOptions(env), database: memoryAdapter(db) });
+  const auth = betterAuth({ ...authOptions({ ...env, ...overrides }), database: memoryAdapter(db) });
   const post = (path: string, body: object, origin = 'http://localhost:3000') => auth.handler(new Request(`http://localhost:3000/api/auth/${path}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', origin, cookie: 'browser=present' },
     body: JSON.stringify(body),
@@ -103,4 +103,21 @@ test('repeated password attempts are rate limited', async () => {
   const { post } = testAuth();
   for (let i = 0; i < 10; i++) await post('sign-in/email', credentials);
   assert.equal((await post('sign-in/email', credentials)).status, 429);
+});
+
+
+test('development accepts loopback origins on any port; production and lookalike domains stay restricted', async () => {
+  const localOrigins = ['http://localhost:55522', 'http://localhost', 'http://127.0.0.1:4173', 'http://[::1]:9876', 'https://localhost:4443'];
+  for (const origin of localOrigins) {
+    const { post } = testAuth({ NODE_ENV: 'development' });
+    assert.equal((await post('sign-up/email', credentials, origin)).status, 200, origin);
+    assert.equal((await post('sign-in/email', credentials, origin)).status, 200, origin);
+  }
+  const rejected = ['http://localhost.evil.test:55522', 'http://127.0.0.1.evil.test', 'http://192.168.1.20:3000', 'null'];
+  for (const origin of rejected) {
+    const { post } = testAuth({ NODE_ENV: 'development' });
+    assert.equal((await post('sign-up/email', credentials, origin)).status, 403, origin);
+  }
+  const { post } = testAuth({ NODE_ENV: 'production', BETTER_AUTH_URL: 'https://manual.example' });
+  for (const origin of localOrigins) assert.equal((await post('sign-in/email', credentials, origin)).status, 403, origin);
 });
