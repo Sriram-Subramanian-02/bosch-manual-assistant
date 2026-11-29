@@ -1,6 +1,6 @@
 # Manual — your car, understood
 
-A Next.js + FastAPI rebuild of [bosch_hackathon](https://github.com/Sriram-Subramanian-02/bosch_hackathon). Ask questions about four vehicle handbooks, attach an image to find similar manual illustrations, and open original PDF pages beside cited answers.
+A Next.js + FastAPI rebuild of [bosch_hackathon](https://github.com/Sriram-Subramanian-02/bosch_hackathon). Start with **All vehicles** to chat across all four handbooks or compare models; select a specific vehicle for focused answers. Ask questions about vehicle handbooks, attach an image to find similar manual illustrations, and open original PDF pages beside cited answers.
 
 ## Architecture
 
@@ -105,6 +105,6 @@ Tests cover conversation ownership, duplicate request locking, failed model call
 
 The bundled PDFs were carried over from the original repository: Hyundai Exter, Hyundai Verna, Tata Nexon (2022), and Tata Punch (BSVI). They retain their original manufacturers' content and rights. Vehicle artwork in the interface is decorative.
 
-Image questions use embedding similarity to retrieve manual illustrations; they do not perform a direct visual diagnosis. Answers display retrieved source pages for verification. The selected vehicle filters both text and image retrieval.
+Image questions use embedding similarity to retrieve manual illustrations; they do not perform a direct visual diagnosis. Answers display retrieved source pages for verification. Individual selection filters both text and image retrieval. All vehicles retrieves evidence separately from each of the four manuals, using one shared query embedding, so a single handbook cannot crowd the others out. Sources and illustrations retain their vehicle and original PDF page. Combined answers also receive text from those original PDF pages to cross-check incomplete extracted tables. Missing evidence must be reported rather than borrowing another vehicle’s specification.
 
 Only successful question/answer pairs enter history. Images are limited to PNG/JPEG/WebP, 2 MB and 20 megapixels, then resized before model use and storage. Secrets belong in local ignored environment files and hosting dashboards, never Git.

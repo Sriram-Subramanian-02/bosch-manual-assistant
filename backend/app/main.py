@@ -115,7 +115,7 @@ def create_app(settings=None, store=None, rag=None):
 
     @app.post('/conversations', status_code=201)
     def create(body: NewConversation, session: Session):
-        if body.manual_id not in MANUALS:
+        if body.manual_id != 'all' and body.manual_id not in MANUALS:
             raise HTTPException(422, 'Select a supported vehicle')
         if not app.state.store.rate_allowed(session):
             raise HTTPException(429, 'Please wait a minute before creating another conversation.')

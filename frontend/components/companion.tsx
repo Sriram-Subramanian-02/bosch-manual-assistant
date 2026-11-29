@@ -17,7 +17,7 @@ const starters = [
 export default function Companion() {
   const [manuals, setManuals] = useState<Manual[]>([]);
   const [threads, setThreads] = useState<Conversation[]>([]);
-  const [manualId, setManualId] = useState('exter');
+  const [manualId, setManualId] = useState('all');
   const [active, setActive] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
@@ -35,7 +35,10 @@ export default function Companion() {
   const textarea = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const lock = useRef(false);
-  const manual = manuals.find(m => m.id === manualId);
+  const combined = manualId === 'all';
+  const allVehicles: Manual = { id: 'all', name: 'All vehicles', brand: '', category: 'Chat across all four manuals' };
+  const manual = combined ? (manuals.length ? allVehicles : undefined) : manuals.find(m => m.id === manualId);
+  const vehicleName = (id: string) => manuals.find(m => m.id === id)?.name || id;
 
   async function initialize() {
     setLoading(true); setError('');
@@ -121,7 +124,7 @@ export default function Companion() {
       <button className="new-chat" onClick={() => newChat()} disabled={busy}><Plus size={18} /> New conversation <span>↗</span></button>
       <div className="nav-label">YOUR GARAGE <span>04</span></div>
       <nav className="garage" aria-label="Choose your vehicle">
-        {manuals.map(m => <button key={m.id} className={`garage-item ${manualId === m.id ? 'selected' : ''}`} onClick={() => newChat(m.id)} disabled={busy}>
+        {[...(manuals.length ? [allVehicles] : []), ...manuals].map(m => <button key={m.id} className={`garage-item ${manualId === m.id ? 'selected' : ''}`} onClick={() => newChat(m.id)} disabled={busy}>
           <CarFront size={21} /><span><strong>{m.name}</strong><small>{m.category}</small></span>{manualId === m.id && <span className="selected-dot" />}
         </button>)}
         {loading && <p className="nav-empty">Loading your manuals…</p>}
@@ -152,26 +155,26 @@ export default function Companion() {
               <div className="hero-heading"><h1>Know your car.<br /><span>Enjoy the drive.</span></h1><div className="hero-spark"><Sparkles size={30} strokeWidth={1.3} /></div></div>
               <p className="welcome-copy">From the everyday essentials to that mysterious dashboard light.<br className="desktop-break" /> Get clear answers, straight from your owner’s manual.</p>
               <div className="vehicle-card">
-                <div className="vehicle-card-copy"><span className="overline">ON YOUR DRIVEWAY</span><h2>{manual?.name || 'Choose your vehicle'}</h2><p>{manual?.category || 'Your personal manual companion'}</p><span className="verified"><Check size={12} /> Owner’s manual connected</span></div>
-                <CarArt /><span className="vehicle-card-number">{String(manuals.findIndex(m => m.id === manualId) + 1).padStart(2, '0')} — 04</span>
+                <div className="vehicle-card-copy"><span className="overline">{combined ? 'YOUR COMPLETE GARAGE' : 'ON YOUR DRIVEWAY'}</span><h2>{manual?.name || 'Choose your vehicle'}</h2><p>{manual?.category || 'Your personal manual companion'}</p><span className="verified"><Check size={12} /> {combined ? 'Four owner’s manuals connected' : 'Owner’s manual connected'}</span></div>
+                <CarArt /><span className="vehicle-card-number">{combined ? 'ALL 04' : `${String(manuals.findIndex(m => m.id === manualId) + 1).padStart(2, '0')} — 04`}</span>
               </div>
               <div className="suggestions-heading"><span>A good place to start</span><span>Or ask anything below <ArrowDown size={13} /></span></div>
               <div className="suggestions">{starters.map(({ icon: Icon, title, text, tag }) => <button key={title} onClick={() => void send(text)} disabled={busy || loading || !manual}>
                 <span className="suggestion-icon"><Icon size={19} strokeWidth={1.6} /></span><span className="suggestion-tag">{tag}</span><strong>{title}</strong><ArrowRight size={16} className="suggestion-arrow" />
               </button>)}</div>
             </div> : <div className="message-list">
-              <div className="conversation-label"><CarFront size={15} /> {manual?.name} <span>OWNER’S MANUAL</span></div>
+              <div className="conversation-label"><CarFront size={15} /> {manual?.name} <span>{combined ? 'ALL FOUR MANUALS' : 'OWNER’S MANUAL'}</span></div>
               {messages.map(message => <article key={message.id} className={`message ${message.role}`}>
                 {message.role === 'assistant' && <div className="assistant-avatar"><BookOpen size={17} /></div>}
                 <div className="message-content">
                   {message.role === 'assistant' && <div className="assistant-label">Manual <span>YOUR OWNER’S COMPANION</span></div>}
                   {message.attachment && <img className="uploaded-image" src={message.attachment} alt="Your uploaded image" />}
                   <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ children, href }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> }}>{message.content}</ReactMarkdown></div>
-                  {message.sources.length > 0 && <div className="sources"><div className="sources-label"><BookOpen size={13} /> FROM YOUR MANUAL</div><div className="source-chips">{message.sources.map(s => <button key={s.id} onClick={() => setSource(s)}><span>{s.id}</span> Page {s.page + 1}<ArrowRight size={12} /></button>)}</div></div>}
-                  {message.images.length > 0 && <div className="illustrations">{message.images.map(im => <button key={im.id} onClick={() => setSource({ id: 0, manual_id: im.manual_id, car: manual?.name || '', page: im.page, excerpt: '' })} aria-label={`View illustration on page ${im.page + 1}`}><img src={`/api/images/${encodeURIComponent(im.id)}`} alt={`Manual illustration, page ${im.page + 1}`} loading="lazy" /><span>Related illustration <ArrowRight size={12} /></span></button>)}</div>}
+                  {message.sources.length > 0 && <div className="sources"><div className="sources-label"><BookOpen size={13} /> MANUAL SOURCES</div><div className="source-chips">{message.sources.map(s => <button key={s.id} onClick={() => setSource(s)}><span>{s.id}</span> {s.car} · Page {s.page + 1}<ArrowRight size={12} /></button>)}</div></div>}
+                  {message.images.length > 0 && <div className="illustrations">{message.images.map(im => <button key={im.id} onClick={() => setSource({ id: 0, manual_id: im.manual_id, car: im.car || vehicleName(im.manual_id), page: im.page, excerpt: '' })} aria-label={`View ${im.car || vehicleName(im.manual_id)} illustration on page ${im.page + 1}`}><img src={`/api/images/${encodeURIComponent(im.id)}`} alt={`${im.car || vehicleName(im.manual_id)} manual illustration, page ${im.page + 1}`} loading="lazy" /><span>{im.car || vehicleName(im.manual_id)} · Page {im.page + 1} <ArrowRight size={12} /></span></button>)}</div>}
                 </div>
               </article>)}
-              {busy && <div className="thinking" role="status"><span className="assistant-avatar"><BookOpen size={17} /></span><LoaderCircle size={16} className="spin" /> Checking your owner’s manual…</div>}
+              {busy && <div className="thinking" role="status"><span className="assistant-avatar"><BookOpen size={17} /></span><LoaderCircle size={16} className="spin" /> Checking {combined ? 'all four manuals' : 'your owner’s manual'}…</div>}
             </div>}
             <div ref={bottom} />
           </div>
@@ -180,7 +183,7 @@ export default function Companion() {
             {error && <div className="error-banner" role="alert"><span>{error}</span>{!manuals.length && <button onClick={() => void initialize()}>Retry</button>}<button aria-label="Dismiss error" onClick={() => setError('')}><X size={15} /></button></div>}
             <form className="composer" onSubmit={event => { event.preventDefault(); void send(); }}>
               {image && <div className="attachment-preview"><img src={image} alt="Image ready to send" /><span>{imageName || 'Attached image'}</span><button type="button" aria-label="Remove attachment" onClick={() => setImage(null)}><X size={15} /></button></div>}
-              <textarea ref={textarea} aria-label="Your question" placeholder={`What would you like to know about your ${manual?.name.split(' ').slice(1).join(' ') || 'car'}?`} value={draft} onChange={e => setDraft(e.target.value)} maxLength={4000} rows={2} disabled={busy || loading} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
+              <textarea ref={textarea} aria-label="Your question" placeholder={combined ? 'Ask about any vehicle, or compare all four…' : `What would you like to know about your ${manual?.name.split(' ').slice(1).join(' ') || 'car'}?`} value={draft} onChange={e => setDraft(e.target.value)} maxLength={4000} rows={2} disabled={busy || loading} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
               <div className="composer-actions"><input ref={file} type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload an image" hidden onChange={e => { void attach(e.target.files?.[0]); e.target.value = ''; }} /><button type="button" className="attach-button" onClick={() => file.current?.click()} disabled={busy || loading}><ImagePlus size={17} /><span>Attach an image</span></button><span className="composer-hint">Shift + Enter for a new line</span><button className="send-button" type="submit" aria-label="Send question" disabled={busy || loading || !manual || (!draft.trim() && !image)}>{busy ? <LoaderCircle size={19} className="spin" /> : <ArrowUp size={21} />}</button></div>
             </form>
             <p className="composer-note"><ShieldCheck size={12} /> Grounded in your manual. Always follow the guidance in your vehicle’s handbook.</p>
